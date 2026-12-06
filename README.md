@@ -33,6 +33,7 @@ Upstream also sells a hosted service, Keila Cloud, with no free plan and plans p
 - [Health Checks](#health-checks)
 - [Backups and Restore](#backups-and-restore)
 - [Limitations and Differences](#limitations-and-differences)
+- [Package Signing](#package-signing)
 - [Quick Reference for AI Consumers](#quick-reference-for-ai-consumers)
 
 ---
@@ -179,6 +180,10 @@ The database is dumped, not copied; `startos` and `uploads` are copied as files.
 4. Without captcha keys, Keila uses hCaptcha's public test keys, which load hCaptcha's script but block nothing.
 5. The file-service integration exchanges contact CSV files only. Campaign images stay on the `uploads` volume and are served by Keila.
 6. Uploads are served from the same address as the admin UI. Keila suggests a separate domain for them (`USER_CONTENT_BASE_URL`) and logs a warning at every start because none is set; the package does not set one, because a StartOS interface has a single address set and Keila accepts only JPEG, PNG, GIF and WebP uploads, which cannot carry scripts.
+
+## Package Signing
+
+Builds of this package that I publish on the Cryptosquid Registry are signed with my StartOS package signing key (Ed25519). The key, with a signature of it by my Cryptosquid GPG key and instructions to verify it, is at [The-Cryptosquid/The-Cryptosquid](https://github.com/The-Cryptosquid/The-Cryptosquid#startos-package-signing-key). Builds from Start9's Community registries are signed by Start9, not by this key.
 
 ---
 
