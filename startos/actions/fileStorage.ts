@@ -66,7 +66,7 @@ export const fileStorage = sdk.Action.withInput(
       return {
         service: {
           selection: 'nextcloud' as const,
-          value: { user: fs.nextcloudUser ?? '' },
+          value: { user: fs.nextcloudUser ?? undefined },
         },
       }
     }

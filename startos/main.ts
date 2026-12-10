@@ -120,7 +120,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     effects,
     { imageId: 'postgres' },
     sdk.Mounts.of().mountVolume({
-      volumeId: 'db',
+      volume: sdk.volumes.db,
       subpath: null,
       mountpoint: postgresMount,
       readonly: false,

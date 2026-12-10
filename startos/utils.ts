@@ -27,7 +27,7 @@ export const filesFolder = 'Keila'
 
 export const keilaMounts = sdk.Mounts.of()
   .mountVolume({
-    volumeId: 'uploads',
+    volume: sdk.volumes.uploads,
     subpath: null,
     mountpoint: uploadsPath,
     readonly: false,

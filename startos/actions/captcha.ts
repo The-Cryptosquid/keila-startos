@@ -58,7 +58,10 @@ export const captcha = sdk.Action.withInput(
     return {
       captcha: {
         selection: c.provider,
-        value: { siteKey: c.siteKey ?? '', secretKey: c.secretKey ?? '' },
+        value: {
+          siteKey: c.siteKey ?? undefined,
+          secretKey: c.secretKey ?? undefined,
+        },
       },
     }
   },
