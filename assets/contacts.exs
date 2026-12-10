@@ -5,7 +5,8 @@
 #   bin/keila eval 'Code.eval_file("/opt/startos/contacts.exs")'
 #
 # Prints exactly one line starting with `STARTOS_RESULT ` followed by JSON:
-#   {"ok": true, "project": "<name>", "count": <n>}   or   {"ok": false, "error": "<message>"}
+#   {"ok": true, "project": "<name>", "count": <n>}   or   {"ok": false, "code": "<code>", ...}
+# The error codes are translated by parseScriptResult in startos/utils.ts.
 import Ecto.Query
 
 result = fn map -> IO.puts("STARTOS_RESULT " <> Jason.encode!(map)) end
@@ -22,13 +23,13 @@ file = System.fetch_env!("STARTOS_FILE")
     project =
       cond do
         projects == [] ->
-          {:error, "Keila has no projects yet. Create one in the Keila web interface first."}
+          {:error, %{code: "no_projects"}}
 
         wanted == "" and length(projects) == 1 ->
           {:ok, hd(projects)}
 
         wanted == "" ->
-          {:error, "Keila has several projects. Enter the name of one: #{names}"}
+          {:error, %{code: "several_projects", projects: names}}
 
         true ->
           case Enum.filter(
@@ -36,14 +37,14 @@ file = System.fetch_env!("STARTOS_FILE")
                  &(&1.id == wanted or String.downcase(&1.name) == String.downcase(wanted))
                ) do
             [p] -> {:ok, p}
-            [] -> {:error, "No project named \"#{wanted}\". Projects: #{names}"}
-            _ -> {:error, "Several projects are named \"#{wanted}\". Use the project ID instead."}
+            [] -> {:error, %{code: "no_such_project", project: wanted, projects: names}}
+            _ -> {:error, %{code: "ambiguous_project", project: wanted}}
           end
       end
 
     case {project, mode} do
-      {{:error, message}, _} ->
-        result.(%{ok: false, error: message})
+      {{:error, error}, _} ->
+        result.(Map.put(error, :ok, false))
 
       {{:ok, p}, "import"} ->
         on_conflict =
@@ -61,7 +62,7 @@ file = System.fetch_env!("STARTOS_FILE")
             result.(%{ok: true, project: p.name, count: total - before, total: total})
 
           {:error, reason} ->
-            result.(%{ok: false, error: to_string(reason)})
+            result.(%{ok: false, code: "import_failed", reason: to_string(reason)})
         end
 
       {{:ok, p}, "export"} ->

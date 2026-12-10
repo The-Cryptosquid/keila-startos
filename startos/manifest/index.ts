@@ -5,7 +5,7 @@ export const manifest = setupManifest({
   id: 'keila',
   title: 'Keila',
   license: 'AGPL-3.0',
-  packageRepo: 'https://github.com/The-Cryptosquid/keila-startos',
+  packageRepo: 'https://github.com/Start9-Community/keila-startos',
   upstreamRepo: 'https://github.com/pentacent/keila',
   marketingUrl: 'https://www.keila.io/',
   donationUrl: 'https://github.com/sponsors/pentacent',

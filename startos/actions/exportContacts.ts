@@ -69,7 +69,6 @@ export const exportContacts = sdk.Action.withInput(
           },
         })
         const result = parseScriptResult(stdout)
-        if (!result.ok) return { result, file: '' }
         const file = `contacts-${slug(result.project)}-${stamp}.csv`
         const dest = `${filesMount}/${file}`
         await sub.execFail(['cp', tmp, dest], { user: 'root' })
@@ -81,7 +80,6 @@ export const exportContacts = sdk.Action.withInput(
       },
     )
 
-    if (!result.ok) throw new Error(result.error)
     const nextcloudNote =
       store.fileStorage.service === 'nextcloud'
         ? ' ' +

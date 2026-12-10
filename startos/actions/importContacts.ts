@@ -102,7 +102,6 @@ export const importContacts = sdk.Action.withInput(
       },
     )
 
-    if (!result.ok) throw new Error(result.error)
     return {
       version: '1',
       title: i18n('Contacts Imported'),

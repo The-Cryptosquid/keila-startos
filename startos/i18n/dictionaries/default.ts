@@ -107,6 +107,12 @@ const dict = {
   'Keila can reach ${location}, but it has the wrong owner, so ${service} may not be able to change the files Keila writes there. Run the File Storage action again to repair it.': 88,
   'Imports and exports use ${location}': 89,
   'File Storage Ready': 90,
+  // utils.ts — contacts.exs errors
+  'Keila has no projects yet. Create one in the Keila web interface first.': 91,
+  'Keila has several projects. Enter the name of one: ${projects}': 92,
+  'No project named "${project}". Projects: ${projects}': 93,
+  'Several projects are named "${project}". Use the project ID instead.': 94,
+  'Keila rejected the file: ${reason}': 95,
 } as const
 
 /**

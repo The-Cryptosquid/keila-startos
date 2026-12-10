@@ -376,12 +376,23 @@ export async function checkFileStorage(
   }
 }
 
-export type ScriptResult =
+type ScriptResult =
   | { ok: true; project: string; count: number; total?: number }
-  | { ok: false; error: string }
+  | {
+      ok: false
+      code:
+        | 'no_projects'
+        | 'several_projects'
+        | 'no_such_project'
+        | 'ambiguous_project'
+        | 'import_failed'
+      project?: string
+      projects?: string
+      reason?: string
+    }
 
-/** The `STARTOS_RESULT {json}` line contacts.exs prints. */
-export const parseScriptResult = (stdout: string | Buffer): ScriptResult => {
+/** The `STARTOS_RESULT {json}` line contacts.exs prints; a failure is thrown, translated. */
+export const parseScriptResult = (stdout: string | Buffer) => {
   const line = stdout
     .toString()
     .split('\n')
@@ -391,5 +402,31 @@ export const parseScriptResult = (stdout: string | Buffer): ScriptResult => {
       i18n('Keila did not report a result. Check the service logs.'),
     )
   }
-  return JSON.parse(line.slice('STARTOS_RESULT '.length))
+  const r: ScriptResult = JSON.parse(line.slice('STARTOS_RESULT '.length))
+  if (r.ok) return r
+  const params = {
+    project: r.project ?? '',
+    projects: r.projects ?? '',
+    reason: r.reason ?? '',
+  }
+  throw new Error(
+    {
+      no_projects: i18n(
+        'Keila has no projects yet. Create one in the Keila web interface first.',
+      ),
+      several_projects: i18n(
+        'Keila has several projects. Enter the name of one: ${projects}',
+        params,
+      ),
+      no_such_project: i18n(
+        'No project named "${project}". Projects: ${projects}',
+        params,
+      ),
+      ambiguous_project: i18n(
+        'Several projects are named "${project}". Use the project ID instead.',
+        params,
+      ),
+      import_failed: i18n('Keila rejected the file: ${reason}', params),
+    }[r.code],
+  )
 }

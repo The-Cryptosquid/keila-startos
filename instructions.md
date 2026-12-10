@@ -15,25 +15,13 @@
 
 ## Your public domain
 
-StartOS can make a service reachable from outside your home in three ways. Start9 explains each in [Remote Access](https://docs.start9.com/start-os/0.4.2.x/remote-access.html):
+A `.local` address, a VPN or a `.onion` address works for you but not for your subscribers. To give Keila a public domain such as `news.example.com`:
 
-- **VPN** — your own devices join your home network from anywhere. Fine for you to manage Keila while travelling; useless to subscribers, who are not on your VPN.
-- **Tor** — a `.onion` address. Works for you in Tor Browser; most subscribers' email apps and browsers cannot open it.
-- **Clearnet** — a normal public domain such as `news.example.com`. **This is the one Keila needs**, because it is the only one every subscriber can open.
+1. Give your server a public gateway: [StartTunnel](https://docs.start9.com/start-tunnel/) (recommended; it also works behind CGNAT and keeps your home IP private) or port forwarding on your home router. Start9's [Clearnet](https://docs.start9.com/start-os/clearnet.html) guide covers both.
+2. On Keila's **Web UI** interface, add a public domain on that gateway, and create the DNS record the guide lists.
+3. Run Keila's **Set Public Address** action and choose your new `https://` domain.
 
-To give Keila a clearnet domain you need a domain name you control and a **gateway** that lets the internet reach your server. There are two kinds:
-
-1. **StartTunnel (recommended)** — a small virtual private router you rent (a VPS) that forwards traffic to your server. It works even if your internet provider uses CGNAT, it has a stable IP, and it shows subscribers the VPS's location instead of your home's. See [StartTunnel](https://docs.start9.com/start-tunnel/).
-2. **Port forwarding on your home router** — free, but it reveals your home's approximate location to anyone who connects, your home IP can change (use dynamic DNS), and it does not work at all if your provider uses CGNAT.
-
-Then, following Start9's [Clearnet](https://docs.start9.com/start-os/0.4.2.x/clearnet.html) guide:
-
-1. Set up the gateway — see [Gateways](https://docs.start9.com/start-os/0.4.2.x/gateways.html).
-2. On Keila's **Web UI** interface page, find that gateway, click **Add Domain** and choose **Public Domain**. Enter the domain, for example `news.example.com`.
-3. Create the DNS record and the port forwarding the guide lists.
-4. Run Keila's **Set Public Address** action and choose your new `https://` domain.
-
-[Public Access](https://docs.start9.com/start-os/0.4.2.x/public-access.html) covers the same choices in more depth. Keila's **Public Address** status on the service page turns green once the chosen address is a public domain; until then it tells you which address your emails are using.
+Keila's **Public Address** status turns green once the chosen address is a public domain; until then it tells you which address your emails are using.
 
 **Keeping your home IP private.** If you use StartTunnel to keep your home IP private, also send Keila's outbound traffic through that tunnel. Keila delivers every email by connecting to your mail provider (your SMTP server, Amazon SES, Mailgun, Postmark or Sendgrid). That provider sees the address Keila connects from, and many providers write it into the headers of every email your subscribers receive. If you use the tunnel for another reason, such as a port your router cannot forward, there is nothing to change.
 
