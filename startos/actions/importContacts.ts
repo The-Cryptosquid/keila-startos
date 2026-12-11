@@ -5,8 +5,6 @@ import {
   baseEnv,
   evalScript,
   filesFolder,
-  filesMount,
-  folderLocation,
   parseScriptResult,
   withFileStorage,
 } from '../utils'
@@ -57,7 +55,7 @@ export const importContacts = sdk.Action.withInput(
   async () => ({
     name: i18n('Import Contacts'),
     description: i18n(
-      'Add the contacts in a CSV file from your file service to a Keila project. Put the file in the ${folder} folder first.',
+      'Import a CSV file into a Keila project. Put the file in the ${folder} folder first.',
       { folder: filesFolder },
     ),
     warning: null,
@@ -77,15 +75,15 @@ export const importContacts = sdk.Action.withInput(
 
     const result = await withFileStorage(
       effects,
-      store,
+      store.fileStorage,
       'import-contacts',
-      async (sub) => {
-        const path = `${filesMount}/${file}`
+      async (sub, folder) => {
+        const path = `${folder.path}/${file}`
         if ((await sub.exec(['test', '-f', path])).exitCode !== 0) {
           throw new Error(
             i18n('There is no ${file} in ${location}.', {
               file,
-              location: folderLocation(store),
+              location: folder.location,
             }),
           )
         }

@@ -1,3 +1,5 @@
+import { createReadStream, createWriteStream } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
@@ -5,8 +7,6 @@ import {
   baseEnv,
   evalScript,
   filesFolder,
-  filesMount,
-  folderLocation,
   parseScriptResult,
   withFileStorage,
 } from '../utils'
@@ -36,7 +36,7 @@ export const exportContacts = sdk.Action.withInput(
   async () => ({
     name: i18n('Export Contacts'),
     description: i18n(
-      "Save every contact in a Keila project as a CSV file in the ${folder} folder of your file service. The file has the same columns as Keila's own export, so it can be imported again.",
+      "Save every contact in a Keila project as a CSV file in the ${folder} folder. The file has the same columns as Keila's own export, so it can be imported again.",
       { folder: filesFolder },
     ),
     warning: null,
@@ -55,11 +55,11 @@ export const exportContacts = sdk.Action.withInput(
     const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)
     const tmp = '/tmp/keila-export.csv'
 
-    const { result, file } = await withFileStorage(
+    const { result, file, location } = await withFileStorage(
       effects,
-      store,
+      store.fileStorage,
       'export-contacts',
-      async (sub, owner) => {
+      async (sub, { path, owner, location }) => {
         const { stdout } = await sub.exec(evalScript('contacts.exs'), {
           env: {
             ...baseEnv(store),
@@ -70,16 +70,18 @@ export const exportContacts = sdk.Action.withInput(
         })
         const result = parseScriptResult(stdout)
         const file = `contacts-${slug(result.project)}-${stamp}.csv`
-        const dest = `${filesMount}/${file}`
-        await sub.execFail(['cp', tmp, dest], { user: 'root' })
-        // A network share fixes owner and mode itself and refuses changes.
+        const dest = `${path}/${file}`
+        await pipeline(
+          createReadStream(sub.subpath(tmp)),
+          createWriteStream(sub.subpath(dest), { flags: 'wx' }),
+        )
         if (owner !== null) {
           await sub.execFail(['chown', `${owner}:${owner}`, dest], {
             user: 'root',
           })
           await sub.execFail(['chmod', '644', dest], { user: 'root' })
         }
-        return { result, file }
+        return { result, file, location }
       },
     )
 
@@ -100,7 +102,7 @@ export const exportContacts = sdk.Action.withInput(
             count: result.count,
             project: result.project,
             file,
-            location: folderLocation(store),
+            location,
           },
         ) + nextcloudNote,
       result: null,

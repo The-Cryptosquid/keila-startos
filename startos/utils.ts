@@ -2,7 +2,9 @@ import { manifest as filebrowserManifest } from 'filebrowser-quantum-startos/sta
 import { manifest as nextcloudManifest } from 'nextcloud-startos/startos/manifest'
 import { manifest as nextexplorerManifest } from 'nextexplorer-startos/startos/manifest'
 import { T } from '@start9labs/start-sdk'
+import { execFile } from 'node:child_process'
 import { createHash } from 'crypto'
+import { promisify } from 'node:util'
 import { FileService, Store } from './fileModels/store.json'
 import { i18n } from './i18n'
 import { sdk } from './sdk'
@@ -19,20 +21,15 @@ export const postgresMount = '/var/lib/postgresql'
 export const keilaBin = '/opt/app/bin/keila'
 export const uploadsPath = '/opt/app/uploads'
 export const assetsPath = '/opt/startos'
-export const filesMount = '/mnt/files'
-// Where a shared volume is mounted, on the temporary container's own
-// filesystem (never inside a package volume); `filesMount` then links to the
-// Keila folder inside it.
-export const sharedMount = '/mnt/shared'
-// Files Keila writes to a shared volume on the data drive or an attached
-// drive: uid 1000, the user NextExplorer and FileBrowser Quantum run as, so
-// either can manage them if the user grants it the same volume. Network
-// shares keep the owner the share imposes.
-export const sharedOwner = 1000
+const filesMount = '/mnt/files'
 
 // The folder Keila keeps in the selected file service. In NextExplorer it is a
 // location of its own, so Nextcloud's External Storage shows it too.
 export const filesFolder = 'Keila'
+const sharedFolder = `${filesMount}/${filesFolder}`
+// Matches NextExplorer and FileBrowser Quantum.
+const sharedOwner = 1000
+const runFile = promisify(execFile)
 
 export const keilaMounts = sdk.Mounts.of()
   .mountVolume({
@@ -95,6 +92,18 @@ export const evalScript = (script: string): [string, ...string[]] => [
 ]
 
 type PackageService = Exclude<FileService, 'none' | 'shared'>
+type FileStorage = Store['fileStorage']
+type SharedSelection = Pick<FileStorage, 'sharedVolumeId' | 'sharedVolumeName'>
+type TempContainer = Parameters<
+  Parameters<typeof sdk.SubContainer.withTemp>[4]
+>[0]
+
+type ContactsFolder = {
+  path: string
+  location: string
+  /** Exported files must use this UID. Null leaves metadata unchanged. */
+  owner: number | null
+}
 
 const owners: Record<PackageService, number> = {
   // NextExplorer and FileBrowser Quantum own their data as uid 1000,
@@ -104,22 +113,16 @@ const owners: Record<PackageService, number> = {
   nextcloud: 33,
 }
 
-export const fileServiceNames: Record<FileService, string> = {
-  none: 'None',
+const fileServiceNames: Record<PackageService, string> = {
   nextexplorer: 'NextExplorer',
   filebrowser: 'FileBrowser Quantum',
   nextcloud: 'Nextcloud',
-  shared: 'Shared volume',
 }
 
-/** Where the Keila folder sits, as the user sees it in the file service. */
-export const folderLocation = (store: Store, volumeName?: string) => {
-  const { service, nextcloudUser, sharedVolumeName } = store.fileStorage
-  if (service === 'shared')
-    return i18n('the ${folder} folder in the shared volume ${volume}', {
-      folder: filesFolder,
-      volume: volumeName ?? sharedVolumeName ?? '',
-    })
+const folderLocation = (
+  service: PackageService,
+  nextcloudUser: string | null,
+) => {
   if (service === 'nextexplorer')
     return i18n('the ${folder} location in NextExplorer', {
       folder: filesFolder,
@@ -134,15 +137,16 @@ export const folderLocation = (store: Store, volumeName?: string) => {
   })
 }
 
-/**
- * The shared volume chosen in File Storage, if Keila can write to it right
- * now; otherwise a translated message saying what the user has to do.
- */
-export async function sharedVolumeGrant(
+const sharedFolderLocation = (volume: string) =>
+  i18n('the ${folder} folder in the shared volume ${volume}', {
+    folder: filesFolder,
+    volume,
+  })
+
+async function sharedVolumeGrant(
   effects: T.Effects,
-  store: Store,
+  { sharedVolumeId, sharedVolumeName }: SharedSelection,
 ): Promise<{ grant: T.GrantedSharedVolume } | { problem: string }> {
-  const { sharedVolumeId, sharedVolumeName } = store.fileStorage
   if (!sharedVolumeId) {
     return {
       problem: i18n('Run the File Storage action and choose a shared volume.'),
@@ -151,12 +155,11 @@ export async function sharedVolumeGrant(
   const grant = (await sdk.getSharedVolumes(effects).once()).find(
     (v) => v.id === sharedVolumeId,
   )
-  const volume = grant?.name ?? sharedVolumeName ?? ''
   if (!grant) {
     return {
       problem: i18n(
         "The shared volume ${volume} is no longer granted to Keila. Grant it again on Keila's Shared Volumes page in StartOS, or choose another place with the File Storage action.",
-        { volume },
+        { volume: sharedVolumeName ?? sharedVolumeId },
       ),
     }
   }
@@ -164,12 +167,9 @@ export async function sharedVolumeGrant(
     return {
       problem: i18n(
         "Keila has read-only access to the shared volume ${volume}, but exports need to write to it. Grant it Read/write access on Keila's Shared Volumes page in StartOS.",
-        { volume },
+        { volume: grant.name },
       ),
     }
-  }
-  if (grant.availability === 'unavailable') {
-    return { problem: offlineMessage(volume) }
   }
   return { grant }
 }
@@ -180,59 +180,100 @@ const offlineMessage = (volume: string) =>
     { volume },
   )
 
-/**
- * Run `fn` in a temporary Keila container with the Keila folder of the selected
- * file service mounted read-write at `filesMount`, creating the folder first.
- * Files `fn` creates must be handed to the returned owner uid.
- */
-export async function withFileStorage<R>(
+// Shared-volume checks and actions must not traverse symlinks on the volume.
+async function mountSharedFiles(
+  sub: TempContainer,
+  grant: T.GrantedSharedVolume,
+  readonly: boolean,
+): Promise<boolean> {
+  const mounted = await sub.tryMountSharedVolume({
+    id: grant.id,
+    mountpoint: filesMount,
+    subpath: null,
+    readonly,
+  })
+  if (mounted.kind === 'unavailable') return false
+
+  const target = sub.subpath(filesMount)
+  const options = readonly
+    ? 'remount,bind,ro=recursive,nosymfollow=recursive'
+    : 'remount,bind,nosymfollow=recursive'
+  await runFile('mount', ['--internal-only', '-o', options, '--target', target])
+  const { stdout } = await runFile('findmnt', [
+    '--uniq',
+    '--noheadings',
+    '--raw',
+    '--output',
+    'VFS-OPTIONS',
+    '--mountpoint',
+    target,
+  ])
+  const flags = stdout.trim().split(',')
+  if (
+    !flags.includes('nosymfollow') ||
+    !flags.includes(readonly ? 'ro' : 'rw')
+  ) {
+    throw new Error(`Unexpected shared volume mount flags at ${target}`)
+  }
+  return true
+}
+
+/** Prepares the shared contacts folder before running the callback. */
+export async function withSharedFileStorage<R>(
   effects: T.Effects,
-  store: Store,
+  storage: SharedSelection,
   name: string,
   fn: (
-    sub: Parameters<Parameters<typeof sdk.SubContainer.withTemp>[4]>[0],
-    owner: number | null,
+    sub: TempContainer,
+    folder: ContactsFolder & { volumeName: string },
   ) => Promise<R>,
 ): Promise<R> {
-  const { service, nextcloudUser } = store.fileStorage
+  const found = await sharedVolumeGrant(effects, storage)
+  if ('problem' in found) throw new Error(found.problem)
+  const { grant } = found
+  const owner = grant.kind === 'network' ? null : sharedOwner
+  return sdk.SubContainer.withTemp(
+    effects,
+    { imageId: 'keila' },
+    keilaMounts,
+    name,
+    async (sub) => {
+      if (!(await mountSharedFiles(sub, grant, false))) {
+        throw new Error(offlineMessage(grant.name))
+      }
+      await sub.execFail(['mkdir', '-p', sharedFolder], { user: 'root' })
+      if (owner !== null) {
+        await sub.execFail(['chown', `${owner}:${owner}`, sharedFolder], {
+          user: 'root',
+        })
+      }
+      return fn(sub, {
+        path: sharedFolder,
+        location: sharedFolderLocation(grant.name),
+        owner,
+        volumeName: grant.name,
+      })
+    },
+  )
+}
+
+/** Prepares the selected contacts folder in a temporary Keila container. */
+export async function withFileStorage<R>(
+  effects: T.Effects,
+  storage: FileStorage,
+  name: string,
+  fn: (sub: TempContainer, folder: ContactsFolder) => Promise<R>,
+): Promise<R> {
+  const { service, nextcloudUser } = storage
   if (service === 'none') {
     throw new Error(
       i18n(
-        'No file service is selected. Run the File Storage action to choose NextExplorer, FileBrowser Quantum or Nextcloud.',
+        'No file storage is selected. Run the File Storage action to choose where to keep the Keila folder.',
       ),
     )
   }
   if (service === 'shared') {
-    const found = await sharedVolumeGrant(effects, store)
-    if ('problem' in found) throw new Error(found.problem)
-    const { grant } = found
-    const owner = grant.kind === 'network' ? null : sharedOwner
-    return sdk.SubContainer.withTemp(
-      effects,
-      { imageId: 'keila' },
-      keilaMounts,
-      name,
-      async (sub) => {
-        const mounted = await sub.tryMountSharedVolume({
-          id: grant.id,
-          mountpoint: sharedMount,
-          subpath: null,
-          readonly: false,
-        })
-        if (mounted.kind === 'unavailable') {
-          throw new Error(offlineMessage(grant.name))
-        }
-        const dir = `${sharedMount}/${filesFolder}`
-        await sub.execFail(['mkdir', '-p', dir], { user: 'root' })
-        if (owner !== null) {
-          await sub.execFail(['chown', `${owner}:${owner}`, dir], {
-            user: 'root',
-          })
-        }
-        await sub.execFail(['ln', '-sfn', dir, filesMount], { user: 'root' })
-        return fn(sub, owner)
-      },
-    )
+    return withSharedFileStorage(effects, storage, name, fn)
   }
   if (!(await sdk.getInstalledPackages(effects)).includes(service)) {
     throw new Error(
@@ -319,7 +360,11 @@ export async function withFileStorage<R>(
       await sub.execFail(['chown', `${owner}:${owner}`, filesMount], {
         user: 'root',
       })
-      return fn(sub, owner)
+      return fn(sub, {
+        path: filesMount,
+        location: folderLocation(service, nextcloudUser),
+        owner,
+      })
     },
   )
 }
@@ -329,9 +374,7 @@ async function peekFolder<R>(
   effects: T.Effects,
   service: PackageService,
   subpath: string,
-  fn: (
-    sub: Parameters<Parameters<typeof sdk.SubContainer.withTemp>[4]>[0],
-  ) => Promise<R>,
+  fn: (sub: TempContainer) => Promise<R>,
 ): Promise<R | null> {
   // A read-only mount of a missing subpath fails instead of creating it, so
   // looking never leaves a folder behind.
@@ -377,11 +420,32 @@ async function peekFolder<R>(
   }
 }
 
-/**
- * The File Storage health check: the chosen service is installed and its
- * Keila folder exists, is a folder, and is owned by the user that service
- * runs as. Read-only; it never creates or changes anything.
- */
+export const folderReadyMessage = (location: string) =>
+  i18n('Imports and exports use ${location}', { location })
+
+const missingFolderFailure = (
+  location: string,
+  service: string,
+): T.NamedHealthCheckResultKindInput => ({
+  result: 'failure',
+  message: i18n(
+    'Keila cannot find ${location}. Run the File Storage action again to create it.',
+    { location, folder: filesFolder, service },
+  ),
+})
+
+const invalidFolderFailure = (
+  location: string,
+  service: string,
+): T.NamedHealthCheckResultKindInput => ({
+  result: 'failure',
+  message: i18n(
+    'Keila expected ${location} to be a directory. Move the file or link in ${service}, then run the File Storage action again.',
+    { location, folder: filesFolder, service },
+  ),
+})
+
+/** Read-only check of the selected contacts folder. */
 export async function checkFileStorage(
   effects: T.Effects,
   store: Store,
@@ -391,11 +455,11 @@ export async function checkFileStorage(
     return {
       result: 'disabled',
       message: i18n(
-        'No file service is chosen, so Import Contacts and Export Contacts cannot run. Choose one with the File Storage action.',
+        'No file storage is selected, so Import Contacts and Export Contacts cannot run. Choose a location with the File Storage action.',
       ),
     }
   }
-  if (service === 'shared') return checkSharedVolume(effects, store)
+  if (service === 'shared') return checkSharedVolume(effects, store.fileStorage)
   const name = fileServiceNames[service]
   if (!(await sdk.getInstalledPackages(effects)).includes(service)) {
     return {
@@ -418,7 +482,7 @@ export async function checkFileStorage(
   const userFiles = `data/${nextcloudUser}/files`
   const subpath =
     service === 'nextcloud' ? `${userFiles}/${filesFolder}` : filesFolder
-  const location = folderLocation(store)
+  const location = folderLocation(service, nextcloudUser)
   const found = await peekFolder(effects, service, subpath, async (sub) => {
     const { exitCode, stdout } = await sub.exec(
       ['sh', '-c', `test -d ${filesMount} && stat -c %u ${filesMount}`],
@@ -440,23 +504,9 @@ export async function checkFileStorage(
         ),
       }
     }
-    return {
-      result: 'failure',
-      message: i18n(
-        'Keila cannot find ${location}. Run the File Storage action again to create it.',
-        { location, folder: filesFolder, service: name },
-      ),
-    }
+    return missingFolderFailure(location, name)
   }
-  if (Number.isNaN(found)) {
-    return {
-      result: 'failure',
-      message: i18n(
-        'Keila expected ${location} but found a file with that name. Rename or remove it in ${service}, then run the File Storage action again.',
-        { location, folder: filesFolder, service: name },
-      ),
-    }
-  }
+  if (Number.isNaN(found)) return invalidFolderFailure(location, name)
   if (found !== owners[service]) {
     return {
       result: 'failure',
@@ -466,71 +516,43 @@ export async function checkFileStorage(
       ),
     }
   }
-  return {
-    result: 'success',
-    message: i18n('Imports and exports use ${location}', { location }),
-  }
+  return { result: 'success', message: folderReadyMessage(location) }
 }
 
-/** The File Storage health check for a shared volume. Read-only. */
 async function checkSharedVolume(
   effects: T.Effects,
-  store: Store,
+  storage: SharedSelection,
 ): Promise<T.NamedHealthCheckResultKindInput> {
-  const found = await sharedVolumeGrant(effects, store)
+  const found = await sharedVolumeGrant(effects, storage)
   if ('problem' in found) return { result: 'failure', message: found.problem }
   const { grant } = found
-  const location = folderLocation(store, grant.name)
-  const dir = `${sharedMount}/${filesFolder}`
-  const state = await sdk.SubContainer.withTemp(
+  const location = sharedFolderLocation(grant.name)
+  return sdk.SubContainer.withTemp<T.NamedHealthCheckResultKindInput>(
     effects,
     { imageId: 'keila' },
     sdk.Mounts.of(),
     'file-storage-check',
     async (sub) => {
-      const mounted = await sub.tryMountSharedVolume({
-        id: grant.id,
-        mountpoint: sharedMount,
-        subpath: null,
-        readonly: true,
-      })
-      if (mounted.kind === 'unavailable') return 'offline'
-      const { stdout } = await sub.exec(
+      if (!(await mountSharedFiles(sub, grant, true))) {
+        return { result: 'failure', message: offlineMessage(grant.name) }
+      }
+      const { stdout } = await sub.execFail(
         [
           'sh',
           '-c',
-          `if [ -d ${dir} ]; then echo dir; elif [ -e ${dir} ]; then echo file; else echo missing; fi`,
+          'if [ -d "$1" ]; then echo directory; elif [ -L "$1" ] || [ -e "$1" ]; then echo invalid; else echo missing; fi',
+          'file-storage-check',
+          sharedFolder,
         ],
         { user: 'root' },
       )
-      return stdout.toString().trim()
+      const state = stdout.toString().trim()
+      if (state === 'missing') return missingFolderFailure(location, grant.name)
+      if (state !== 'directory')
+        return invalidFolderFailure(location, grant.name)
+      return { result: 'success', message: folderReadyMessage(location) }
     },
   )
-  if (state === 'offline') {
-    return { result: 'failure', message: offlineMessage(grant.name) }
-  }
-  if (state === 'missing') {
-    return {
-      result: 'failure',
-      message: i18n(
-        'Keila cannot find ${location}. Run the File Storage action again to create it.',
-        { location, folder: filesFolder, service: grant.name },
-      ),
-    }
-  }
-  if (state !== 'dir') {
-    return {
-      result: 'failure',
-      message: i18n(
-        'Keila expected ${location} but found a file with that name. Rename or remove it in ${service}, then run the File Storage action again.',
-        { location, folder: filesFolder, service: grant.name },
-      ),
-    }
-  }
-  return {
-    result: 'success',
-    message: i18n('Imports and exports use ${location}', { location }),
-  }
 }
 
 type ScriptResult =
