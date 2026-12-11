@@ -9,7 +9,7 @@
 > upstream documentation is accurate and fully applicable — see the
 > Documentation section of `instructions.md` for links.
 
-[Keila](https://github.com/pentacent/keila) is an open-source newsletter tool: contacts, segments, signup forms, and campaigns sent through SMTP, Amazon SES, Mailgun, Postmark or Sendgrid. This package runs it with a bundled PostgreSQL, manages the admin credential and system mailer from StartOS, and adds contact import and export through NextExplorer, FileBrowser Quantum or Nextcloud.
+[Keila](https://github.com/pentacent/keila) is an open-source newsletter tool: contacts, segments, signup forms, and campaigns sent through SMTP, Amazon SES, Mailgun, Postmark or Sendgrid. This package runs it with a bundled PostgreSQL, manages the admin credential and system mailer from StartOS, and adds contact import and export through NextExplorer, FileBrowser Quantum, Nextcloud or a StartOS shared volume.
 
 ---
 
@@ -91,7 +91,7 @@ Because `KEILA_PASSWORD` is read only on the first start, a password rotated lat
 
 ## Dependencies
 
-All three dependencies are optional, and at most one is active: the one chosen in **File Storage**. Each is declared `exists` — Keila never talks to the running service. It mounts the `Keila` folder read-write only inside the temporary container of the File Storage, Import Contacts and Export Contacts actions, and read-only for the File Storage health check.
+All three dependencies are optional, and at most one is active: the one chosen in **File Storage** (none when a shared volume is chosen). Each is declared `exists` — Keila never talks to the running service. It mounts the `Keila` folder read-write only inside the temporary container of the File Storage, Import Contacts and Export Contacts actions, and read-only for the File Storage health check.
 
 | Dependency          | When required                        | What is mounted (read-write, at `/mnt/files`)                                                                                                                                                                                         |
 | ------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -100,6 +100,10 @@ All three dependencies are optional, and at most one is active: the one chosen i
 | Nextcloud           | `fileStorage.service = nextcloud`    | `nextcloud` volume, subpath `data/<user>/files/Keila`. The user's `data/<user>/files` is checked with a read-only mount first, so a wrong username fails instead of creating a stray folder. Files are chowned to uid 33 (`www-data`) |
 
 Exported files are chowned to the owning uid shown above and mode 644. Nothing outside the `Keila` folder is mounted.
+
+### Shared volume
+
+The manifest declares `sharedVolumes: true`, so StartOS shows Keila's **Shared Volumes** page; it requests no access by itself. With `fileStorage.service = shared`, `fileStorage.sharedVolumeId` holds the grant's stable id (and `sharedVolumeName` its name when chosen, for messages). The volume is mounted with `tryMountSharedVolume` at `/mnt/shared` on the temporary container's own filesystem, only for the File Storage, Import Contacts and Export Contacts actions (read-write) and the File Storage health check (read-only); `Keila/` is created inside it and `/mnt/files` is a symlink to it. The grant must be Read/write. On the data drive or an attached drive, the folder and exports are chowned to uid 1000 (the user NextExplorer and FileBrowser Quantum run as, so they can manage the files if granted the same volume) and mode 644; on a network share the share's fixed owner and mode are kept. An offline volume fails the action with a message and turns the File Storage check red; the daemons are unaffected.
 
 ## Network Access and Interfaces
 
@@ -130,9 +134,9 @@ Actions that change settings write `store.json`, which restarts Keila if it is r
 - **Configure System Email** (`manage-smtp`) — Keila's own emails only (password reset, account activation). Campaign delivery uses senders configured inside Keila per project and is unaffected. A `Name <addr>` from-address is reduced to the bare address Keila requires.
 - **Enable/Disable Public Signups** (`toggle-registration`) — flips `DISABLE_REGISTRATION`. The admin can create accounts at `/admin/users` without it.
 - **Configure Captcha** (`captcha`) — sets or clears captcha keys.
-- **File Storage** (`file-storage`) — chooses the dependency above; changes which optional dependency is active. If the chosen service is installed, it then creates the `Keila` folder (for NextExplorer, through its `add-location` action) and sets its owner, the same preparation an import or export does; otherwise it only saves the choice, and running it again after installing creates the folder. Output: where the folder is.
+- **File Storage** (`file-storage`) — chooses the dependency above or a shared volume (a select of the volumes granted to Keila; read-only grants are listed but disabled); changes which optional dependency is active. If the chosen service is installed, or a shared volume is chosen, it then creates the `Keila` folder (for NextExplorer, through its `add-location` action) and sets its owner, the same preparation an import or export does; otherwise it only saves the choice, and running it again after installing creates the folder. Output: where the folder is.
 - **Import Contacts** (`import-contacts`) — requires the service running (it uses the live database). Runs `Keila.Contacts.import_csv` in a temporary container on `<Keila folder>/<file>`, in one transaction: a bad row (for example a missing email) imports nothing and returns Keila's error message with the line number. `replace` updates existing contacts' names; `ignore` leaves them. Re-running with `ignore` is a no-op. Takes seconds for thousands of rows. Output: new-contact count and project total.
-- **Export Contacts** (`export-contacts`) — requires the service running. Writes `contacts-<project-slug>-<UTC timestamp>.csv` with the columns of Keila's own export (Email, First name, Last name, Data, Status, External ID); never overwrites. Nextcloud does not list a file written this way until its **Scan Files** action runs; NextExplorer and FileBrowser Quantum show it immediately.
+- **Export Contacts** (`export-contacts`) — requires the service running. Writes `contacts-<project-slug>-<UTC timestamp>.csv` with the columns of Keila's own export (Email, First name, Last name, Data, Status, External ID); never overwrites. Nextcloud does not list a file written this way until its **Scan Files** action runs; NextExplorer, FileBrowser Quantum and a shared volume show it immediately.
 
 Import and export pick the project by name (case-insensitive) or id; blank works only when exactly one project exists. Errors name the projects that do exist.
 
@@ -149,20 +153,20 @@ Two tasks, both critical, both on Keila's own page.
 
 Two checks follow the daemons' readiness; three more report configuration.
 
-| Check          | Probes                                                                                                                                                                  | Failure means                                                                                                                                                                                                                                          |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Database       | `pg_isready` on 127.0.0.1                                                                                                                                               | PostgreSQL is starting or crashed; check `postgres-sub` logs                                                                                                                                                                                           |
-| Web Interface  | `GET /auth/login` on port 4000 (3-minute grace period)                                                                                                                  | During first start: migrations still running. Later: Keila crash-looping — the log usually names a missing or invalid `MAILER_SMTP_*`, database, or `SECRET_KEY_BASE` setting                                                                          |
-| Public Address | whether the chosen address is a public domain of the interface                                                                                                          | Failure is a configuration warning, not a fault: emails are going out with links subscribers cannot open. Fix by adding a public domain and choosing it with Set Public Address                                                                        |
-| System Email   | whether a mailer is configured                                                                                                                                          | Reports `disabled` when no SMTP is set; password resets and account emails fail. Campaigns are unaffected                                                                                                                                              |
-| File Storage   | at start and every 5 minutes: the chosen service is installed, and a read-only mount of its `Keila` folder succeeds, is a directory, and is owned by that service's uid | Reports `disabled` when no service is chosen. Failure names the cause: service not installed, Nextcloud username wrong, folder missing (removed in the file service), a file in its place, or wrong owner. Rerunning File Storage fixes the last three |
+| Check          | Probes                                                                                                                                                                                                                                                                                         | Failure means                                                                                                                                                                                                                                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Database       | `pg_isready` on 127.0.0.1                                                                                                                                                                                                                                                                      | PostgreSQL is starting or crashed; check `postgres-sub` logs                                                                                                                                                                                                                                                  |
+| Web Interface  | `GET /auth/login` on port 4000 (3-minute grace period)                                                                                                                                                                                                                                         | During first start: migrations still running. Later: Keila crash-looping — the log usually names a missing or invalid `MAILER_SMTP_*`, database, or `SECRET_KEY_BASE` setting                                                                                                                                 |
+| Public Address | whether the chosen address is a public domain of the interface                                                                                                                                                                                                                                 | Failure is a configuration warning, not a fault: emails are going out with links subscribers cannot open. Fix by adding a public domain and choosing it with Set Public Address                                                                                                                               |
+| System Email   | whether a mailer is configured                                                                                                                                                                                                                                                                 | Reports `disabled` when no SMTP is set; password resets and account emails fail. Campaigns are unaffected                                                                                                                                                                                                     |
+| File Storage   | at start and every 5 minutes: the chosen service is installed, and a read-only mount of its `Keila` folder succeeds, is a directory, and is owned by that service's uid. For a shared volume: it is still granted Read/write and online, and `Keila/` in it is a directory (owner not checked) | Reports `disabled` when no service is chosen. Failure names the cause: service not installed, Nextcloud username wrong, shared volume no longer granted, read-only or offline, folder missing (removed in the file service), a file in its place, or wrong owner. Rerunning File Storage fixes the last three |
 
 ## Backups and Restore
 
 The database is dumped, not copied; `startos` and `uploads` are copied as files.
 
 - **Strategy:** `withPgDump` — `pg_dump` of the `keila` database at backup time, replayed with `pg_restore` into a fresh cluster on restore (portable across CPU architectures). `startos` (settings and secrets) and `uploads` (campaign images) are copied wholesale.
-- **Excluded:** nothing the service needs. Files in the `Keila` folder of the file service belong to that service and are backed up with it.
+- **Excluded:** nothing the service needs. Files in the `Keila` folder of the file service belong to that service and are backed up with it; a shared volume is backed up as its own item in StartOS backups. A restored shared volume is a new copy with a new id and no grants: grant it to Keila again and choose it in File Storage.
 - **After restore:** nothing to redo. Secrets, admin password, public address and settings return as they were. If the restored server's interface lacks the old public domain, the Set Public Address task appears.
 
 ## Limitations and Differences
@@ -171,7 +175,7 @@ The database is dumped, not copied; `startos` and `uploads` are copied as files.
 2. Only one admin account is managed by StartOS (the first account Keila created). Other accounts are managed inside Keila.
 3. System email cannot be fully disabled in Keila; "Disabled" sets a placeholder mailer, so emails Keila tries to send for accounts fail (logged), while the service runs normally.
 4. Without captcha keys, Keila uses hCaptcha's public test keys, which load hCaptcha's script but block nothing.
-5. The file-service integration exchanges contact CSV files only. Campaign images stay on the `uploads` volume and are served by Keila.
+5. The file-service and shared-volume integration exchanges contact CSV files only. Campaign images stay on the `uploads` volume and are served by Keila.
 6. Uploads are served from the same address as the admin UI. Keila suggests a separate domain for them (`USER_CONTENT_BASE_URL`) and logs a warning at every start because none is set; the package does not set one, because a StartOS interface has a single address set and Keila accepts only JPEG, PNG, GIF and WebP uploads, which cannot carry scripts.
 
 ## Package Signing
@@ -218,6 +222,7 @@ startos_managed_env_vars:
   - DISABLE_UPDATE_CHECKS
 dependencies:
   [nextexplorer (optional), filebrowser (optional), nextcloud (optional)]
+shared_volumes: optional, Read/write, for the Keila contacts folder (File Storage)
 interfaces:
   ui: { type: ui, port: 4000 }
 actions:

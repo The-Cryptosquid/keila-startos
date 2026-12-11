@@ -6,6 +6,7 @@ export const fileServices = [
   'nextexplorer',
   'filebrowser',
   'nextcloud',
+  'shared',
 ] as const
 export type FileService = (typeof fileServices)[number]
 
@@ -36,8 +37,17 @@ const shape = z.looseObject({
     .looseObject({
       service: z.enum(fileServices).catch('none'),
       nextcloudUser: z.string().nullable().catch(null),
+      // The StartOS shared volume chosen in File Storage: its stable id, and
+      // its name at that time (for messages; the live name wins when known).
+      sharedVolumeId: z.string().nullable().catch(null),
+      sharedVolumeName: z.string().nullable().catch(null),
     })
-    .catch({ service: 'none', nextcloudUser: null }),
+    .catch({
+      service: 'none',
+      nextcloudUser: null,
+      sharedVolumeId: null,
+      sharedVolumeName: null,
+    }),
 })
 
 export const storeJson = FileHelper.json(

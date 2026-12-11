@@ -72,10 +72,13 @@ export const exportContacts = sdk.Action.withInput(
         const file = `contacts-${slug(result.project)}-${stamp}.csv`
         const dest = `${filesMount}/${file}`
         await sub.execFail(['cp', tmp, dest], { user: 'root' })
-        await sub.execFail(['chown', `${owner}:${owner}`, dest], {
-          user: 'root',
-        })
-        await sub.execFail(['chmod', '644', dest], { user: 'root' })
+        // A network share fixes owner and mode itself and refuses changes.
+        if (owner !== null) {
+          await sub.execFail(['chown', `${owner}:${owner}`, dest], {
+            user: 'root',
+          })
+          await sub.execFail(['chmod', '644', dest], { user: 'root' })
+        }
         return { result, file }
       },
     )

@@ -11,6 +11,8 @@ export const manifest = setupManifest({
   donationUrl: 'https://github.com/sponsors/pentacent',
   description: { short, long },
   volumes: ['startos', 'uploads', 'db'],
+  // Lets the user grant Keila a shared volume for contact imports and exports.
+  sharedVolumes: true,
   images: {
     // Built from the `keila` submodule: upstream's pentacent/keila image is amd64-only.
     keila: {

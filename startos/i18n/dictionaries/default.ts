@@ -22,13 +22,13 @@ const dict = {
   'Saved ${count} contacts from ${project} to ${file} in ${location}.': 16,
   // actions/fileStorage.ts
   'File service': 17,
-  "Where Keila keeps its ${folder} folder for contact imports and exports. NextExplorer is recommended: its ${folder} location also shows up in Nextcloud through Nextcloud's External Storage action.": 18,
+  "Where Keila keeps its ${folder} folder for contact imports and exports. NextExplorer is recommended: its ${folder} location also shows up in Nextcloud through Nextcloud's External Storage action. A shared volume needs no other service: it can be a folder on the server, an attached drive or a network share.": 18,
   None: 19,
   'Nextcloud username': 20,
   'The login name of the Nextcloud user whose files hold the ${folder} folder.': 21,
   'Letters, digits and the characters _ . @ - only': 22,
   'File Storage': 23,
-  'Choose the file service (NextExplorer, FileBrowser Quantum or Nextcloud) that holds the ${folder} folder used by Import Contacts and Export Contacts. Keila reads and writes only inside that folder.': 24,
+  'Choose where the ${folder} folder used by Import Contacts and Export Contacts lives: in NextExplorer, FileBrowser Quantum or Nextcloud, or in a shared volume. Keila reads and writes only inside that folder.': 24,
   // actions/importContacts.ts
   'CSV file': 25,
   "Name of the CSV file in the ${folder} folder, for example subscribers.csv. Columns: Email, First name, Last name (the names may be empty). A file from Export Contacts or from Keila's own export works as-is.": 26,
@@ -113,6 +113,17 @@ const dict = {
   'No project named "${project}". Projects: ${projects}': 93,
   'Several projects are named "${project}". Use the project ID instead.': 94,
   'Keila rejected the file: ${reason}': 95,
+  // shared volumes (actions/fileStorage.ts, utils.ts)
+  'Shared volume': 96,
+  Volume: 97,
+  'A shared volume granted to Keila with Read/write access. Keila keeps its ${folder} folder inside it.': 98,
+  '${volume} (read-only)': 99,
+  "No shared volume is granted to Keila with Read/write access. Grant one on Keila's Shared Volumes page in StartOS, then run this action again.": 100,
+  'the ${folder} folder in the shared volume ${volume}': 101,
+  'Run the File Storage action and choose a shared volume.': 102,
+  "The shared volume ${volume} is no longer granted to Keila. Grant it again on Keila's Shared Volumes page in StartOS, or choose another place with the File Storage action.": 103,
+  "Keila has read-only access to the shared volume ${volume}, but exports need to write to it. Grant it Read/write access on Keila's Shared Volumes page in StartOS.": 104,
+  'The shared volume ${volume} is offline. Reconnect its drive or network share; imports and exports work again once it is back.': 105,
 } as const
 
 /**
